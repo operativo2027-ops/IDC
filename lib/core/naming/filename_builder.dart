@@ -4,28 +4,31 @@ class FilenameBuilder {
     required String paterno,
     required String materno,
     required DateTime fechaNacimiento,
-    required String municipioInegi,
+    required String municipioResidencia,
   }) {
     final firstNames = _tokens(nombres);
     if (firstNames.isEmpty) {
       throw const FormatException('El nombre es obligatorio.');
     }
 
-    final nombre = firstNames.first +
-        (firstNames.length > 1 ? '-${firstNames[1][0]}' : '');
-    final paternal = _tokens(paterno).join('_');
-    final maternal = _tokens(materno).join('_');
-    final date = _date(fechaNacimiento);
-    final municipality = _municipality(municipioInegi);
+    final paternalInitial = _initial(paterno);
+    final maternalInitial = _initial(materno);
+    final initials = firstNames.length == 1
+        ? '${firstNames.first[0]}$paternalInitial$maternalInitial#'
+        : '${firstNames.take(2).map((name) => name[0]).join()}'
+            '$paternalInitial$maternalInitial';
+    final birthDate = _shortDate(fechaNacimiento);
+    final municipalityInitial = _initial(municipioResidencia);
 
-    return '${nombre}_${paternal.isEmpty ? 'SIN_APELLIDO' : paternal}_'
-        '${maternal.isEmpty ? 'SIN_APELLIDO' : maternal}_$date-$municipality';
+    return 'IDC-$initials-$birthDate-$municipalityInitial';
   }
 
   static String linkSuffix(String link) {
     final compact = link.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase();
     if (compact.isEmpty) return 'NONE';
-    return compact.length <= 4 ? compact.padLeft(4, '0') : compact.substring(compact.length - 4);
+    return compact.length <= 4
+        ? compact.padLeft(4, '0')
+        : compact.substring(compact.length - 4);
   }
 
   static String cutFolderName(DateTime timestamp, String destinationLink) {
@@ -38,8 +41,7 @@ class FilenameBuilder {
     return 'CORTE_${stamp}_LINK-${linkSuffix(destinationLink)}';
   }
 
-  static String normalizeForIdentity(String value) =>
-      _tokens(value).join(' ');
+  static String normalizeForIdentity(String value) => _tokens(value).join(' ');
 
   static List<String> _tokens(String value) => value
       .trim()
@@ -56,15 +58,13 @@ class FilenameBuilder {
       .where((token) => token.isNotEmpty)
       .toList();
 
-  static String _date(DateTime date) => '${date.day.toString().padLeft(2, '0')}'
+  static String _shortDate(DateTime date) =>
+      '${date.day.toString().padLeft(2, '0')}'
       '${date.month.toString().padLeft(2, '0')}'
-      '${date.year.toString().padLeft(4, '0')}';
+      '${(date.year % 100).toString().padLeft(2, '0')}';
 
-  static String _municipality(String value) {
-    final digits = value.replaceAll(RegExp(r'\D'), '');
-    if (digits.isEmpty || digits.length > 3) {
-      throw const FormatException('La clave INEGI municipal debe tener 1 a 3 dígitos.');
-    }
-    return digits.padLeft(3, '0');
+  static String _initial(String value) {
+    final tokens = _tokens(value);
+    return tokens.isEmpty ? 'X' : tokens.first[0];
   }
 }

@@ -52,7 +52,7 @@ class IdcRecord {
   final String? referente;
 
   factory IdcRecord.fromJson(Map<String, dynamic> json) => IdcRecord(
-        id: json['id'] as String,
+        id: json['identification_code'] as String? ?? json['id'] as String,
         jornadaId: json['jornada_id'] as String,
         nombre: json['nombre'] as String? ?? '',
         paterno: json['paterno'] as String? ?? '',
@@ -82,6 +82,7 @@ class IdcRecord {
 
   Map<String, Object?> toJson() => {
         'id': id,
+        'identification_code': id,
         'jornada_id': jornadaId,
         'nombre': nombre,
         'paterno': paterno,

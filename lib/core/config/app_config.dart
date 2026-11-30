@@ -4,6 +4,8 @@ import 'dart:io';
 import '../storage/storage_layout.dart';
 
 const defaultIdcEndpointUrl =
+    'https://script.google.com/macros/s/AKfycbz8dz7AzDADw2u0ptnwkNixjVhcpr3ZpobgpgXaI282yqEq_SXvyouxZxyR4SWSI5I-mg/exec';
+const _previousIdcEndpointUrl =
     'https://script.google.com/macros/s/AKfycbyS17yVZEPpZ66pE4TfvCQKjmTwpfnEyeKijhywHeUiLMKw83A_mooyyIQ0k-uF-9Ii/exec';
 
 class AppConfig {
@@ -21,8 +23,12 @@ class AppConfig {
     final uri = Uri.tryParse(endpointUrl.trim());
     return jornadaId.trim().isNotEmpty &&
         uri != null &&
-        (uri.scheme == 'https' || uri.scheme == 'http') &&
-        uri.host.isNotEmpty;
+        uri.scheme == 'https' &&
+        uri.host == 'script.google.com' &&
+        uri.pathSegments.length >= 4 &&
+        uri.pathSegments[0] == 'macros' &&
+        uri.pathSegments[1] == 's' &&
+        uri.pathSegments.last == 'exec';
   }
 
   Map<String, String> toJson() => {
@@ -32,12 +38,18 @@ class AppConfig {
       };
 
   factory AppConfig.fromJson(Map<String, dynamic> json) => AppConfig(
-        endpointUrl: (json['endpoint_url'] as String?)?.trim().isNotEmpty == true
-            ? (json['endpoint_url'] as String).trim()
-            : defaultIdcEndpointUrl,
+        endpointUrl: _endpointFromJson(json),
         jornadaId: json['jornada_id'] as String? ?? 'JORNADA_LOCAL',
         operador: json['operador'] as String? ?? '',
       );
+
+  static String _endpointFromJson(Map<String, dynamic> json) {
+    final saved = (json['endpoint_url'] as String?)?.trim();
+    if (saved == null || saved.isEmpty || saved == _previousIdcEndpointUrl) {
+      return defaultIdcEndpointUrl;
+    }
+    return saved;
+  }
 }
 
 class ConfigStore {
@@ -49,7 +61,11 @@ class ConfigStore {
     if (!await layout.configFile.exists()) return const AppConfig();
     final decoded = jsonDecode(await layout.configFile.readAsString());
     if (decoded is! Map<String, dynamic>) return const AppConfig();
-    return AppConfig.fromJson(decoded);
+    final config = AppConfig.fromJson(decoded);
+    if (decoded['endpoint_url'] == _previousIdcEndpointUrl) {
+      await save(config);
+    }
+    return config;
   }
 
   Future<void> save(AppConfig config) async {

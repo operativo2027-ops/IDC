@@ -43,6 +43,17 @@ class LocalDatabase {
     return rows.isNotEmpty;
   }
 
+  Future<bool> containsId(String id) async {
+    final rows = await _database.query(
+      'records',
+      columns: const ['id'],
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
   Future<void> registerPending(IdcRecord record, String path) async {
     final now = DateTime.now().toIso8601String();
     await _database.insert('records', {
@@ -57,18 +68,34 @@ class LocalDatabase {
     });
   }
 
-  Future<void> markSent(String id, String sentCutPath) async {
-    await _database.update(
-      'records',
-      {
-        'status': SyncStatus.sent.name,
-        'pending_path': null,
-        'sent_cut_path': sentCutPath,
-        'updated_at': DateTime.now().toIso8601String(),
-      },
-      where: 'id = ?',
-      whereArgs: [id],
-    );
+  Future<void> markSent(String id, String sentCutPath) =>
+      markSentBatch({id: sentCutPath});
+
+  /// Marca el corte completo como enviado o no cambia ningún registro.
+  Future<void> markSentBatch(Map<String, String> sentCutPaths) async {
+    if (sentCutPaths.isEmpty) {
+      throw StateError('No hay registros para marcar como enviados.');
+    }
+    await _database.transaction((txn) async {
+      for (final entry in sentCutPaths.entries) {
+        final updated = await txn.update(
+          'records',
+          {
+            'status': SyncStatus.sent.name,
+            'pending_path': null,
+            'sent_cut_path': entry.value,
+            'updated_at': DateTime.now().toIso8601String(),
+          },
+          where: 'id = ?',
+          whereArgs: [entry.key],
+        );
+        if (updated != 1) {
+          throw StateError(
+            'SQLite no encontró el registro confirmado: ${entry.key}',
+          );
+        }
+      }
+    });
   }
 
   Future<void> markDeletedLocally(String id) async {

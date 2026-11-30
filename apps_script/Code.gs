@@ -5,7 +5,7 @@
  *   IDC_SHEET_ID   = ID de la hoja destino
  *   IDC_SHEET_NAME = nombre de la pestaña principal (opcional)
  */
-var DEFAULT_SHEET_ID = '1qhGemfuSm6j4_BRP24Vpnudwn1gSN6RAQDUPeDAUznw';
+var DEFAULT_SHEET_ID = '15wPfhQK5pVV9nL61r75aD0mwoS67pBznYVWZKvBsYS0';
 function doPost(e) {
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
@@ -28,52 +28,56 @@ function doPost(e) {
       });
     }
 
-    var sheetId = properties.getProperty('IDC_SHEET_ID') || DEFAULT_SHEET_ID;
-    var sheetName = properties.getProperty('IDC_SHEET_NAME') || 'IDC_REGISTROS';
+    // Keep the demo pointed at its declared destination. A stale script
+    // property must not silently route records to an earlier test spreadsheet.
+    var sheetId = DEFAULT_SHEET_ID;
     var spreadsheet = SpreadsheetApp.openById(sheetId);
-    var sheet = spreadsheet.getSheetByName(sheetName) || spreadsheet.insertSheet(sheetName);
+    // Prefer the user's existing capture tab. This also avoids sending data
+    // to a stale IDC_SHEET_NAME property left over from an earlier setup.
+    var configuredSheetName = properties.getProperty('IDC_SHEET_NAME');
+    var sheet = spreadsheet.getSheetByName('Hoja 1') ||
+      (configuredSheetName ? spreadsheet.getSheetByName(configuredSheetName) : null) ||
+      spreadsheet.getSheets()[0];
     var dedupeSheet = spreadsheet.getSheetByName('IDC_DEDUPE') || spreadsheet.insertSheet('IDC_DEDUPE');
-    ensureHeaders_(sheet, [
+    var sheetHeaders = ensureHeaders_(sheet, [
       'Nombre', 'apellidoPaterno', 'Apellido Materno', 'CURP', 'Clave de elector',
       'Numero Telefónico', 'calle', 'numero de domicilio', 'Colonia', 'CP',
-      'Sección', 'Municipio', 'Referente'
+      'Sección', 'Municipio', 'Referente', 'ID de ficha'
     ]);
     ensureHeaders_(dedupeSheet, ['dedupe_key', 'record_id', 'request_id', 'received_at']);
 
     var existing = existingDedupeKeys_(dedupeSheet);
+    var idColumn = sheetHeaders.indexOf('ID de ficha') + 1;
+    var existingRecordIds = existingRecordIds_(sheet, idColumn);
     var rows = [];
     var dedupeRows = [];
     var duplicates = [];
     var now = new Date();
 
     payload.records.forEach(function(record) {
-      validateRecord_(record);
+      validateRecord_(record, payload.jornada_id);
       var key = String(record.dedupe_key);
-      if (existing.has(key)) {
-        duplicates.push({record_id: record.id, dedupe_key: key});
+      var recordId = String(record.id);
+      if (existing.has(key) || existingRecordIds.has(recordId)) {
+        duplicates.push({record_id: recordId, dedupe_key: key});
+        // Si un intento anterior escribió la hoja principal pero falló antes
+        // de IDC_DEDUPE, repara esa marca sin volver a insertar la persona.
+        if (!existing.has(key)) {
+          dedupeRows.push([key, recordId, requestId, now]);
+          existing.add(key);
+        }
         return;
       }
       existing.add(key);
-      rows.push([
-        record.nombre || '',
-        record.paterno || '',
-        record.materno || '',
-        record.curp || '',
-        record.clave_elector || '',
-        record.numero_telefonico || '',
-        record.calle || '',
-        record.numero_domicilio || '',
-        record.colonia || '',
-        record.cp || '',
-        record.seccion || '',
-        record.municipio || record.municipio_inegi || '',
-        record.referente || ''
-      ]);
-      dedupeRows.push([key, record.id, requestId, now]);
+      existingRecordIds.add(recordId);
+      rows.push(recordRow_(record, sheetHeaders));
+      dedupeRows.push([key, recordId, requestId, now]);
     });
 
     if (rows.length) {
       sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+    }
+    if (dedupeRows.length) {
       dedupeSheet.getRange(dedupeSheet.getLastRow() + 1, 1, dedupeRows.length, dedupeRows[0].length)
         .setValues(dedupeRows);
     }
@@ -109,14 +113,52 @@ function validatePayload_(payload) {
   if (!Array.isArray(payload.records) || !payload.records.length) throw new Error('records está vacío.');
 }
 
-function validateRecord_(record) {
+function validateRecord_(record, jornadaId) {
   if (!record.id || !record.dedupe_key || !record.filename) {
     throw new Error('Cada registro requiere id, dedupe_key y filename.');
   }
+  if (String(record.jornada_id || '') !== String(jornadaId)) {
+    throw new Error('El registro ' + record.id + ' pertenece a otra jornada.');
+  }
+}
+
+function recordRow_(record, headers) {
+  var values = {
+    'Nombre': record.nombre || '',
+    'apellidoPaterno': record.paterno || '',
+    'Apellido Materno': record.materno || '',
+    'CURP': record.curp || '',
+    'Clave de elector': record.clave_elector || '',
+    'Numero Telefónico': record.numero_telefonico || '',
+    'calle': record.calle || '',
+    'numero de domicilio': record.numero_domicilio || '',
+    'Colonia': record.colonia || '',
+    'CP': record.cp || '',
+    'Sección': record.seccion || '',
+    'Municipio': record.municipio || '',
+    'Referente': record.referente || '',
+    'ID de ficha': record.identification_code || record.id || ''
+  };
+  return headers.map(function(header) {
+    return Object.prototype.hasOwnProperty.call(values, header) ? values[header] : '';
+  });
 }
 
 function ensureHeaders_(sheet, headers) {
-  if (sheet.getLastRow() === 0) sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    return headers.slice();
+  }
+  var lastColumn = Math.max(sheet.getLastColumn(), 1);
+  var existing = sheet.getRange(1, 1, 1, lastColumn).getValues()[0];
+  headers.forEach(function(header) {
+    if (existing.indexOf(header) === -1) {
+      lastColumn++;
+      sheet.getRange(1, lastColumn).setValue(header);
+      existing.push(header);
+    }
+  });
+  return existing;
 }
 
 function existingDedupeKeys_(sheet) {
@@ -124,6 +166,16 @@ function existingDedupeKeys_(sheet) {
   var lastRow = sheet.getLastRow();
   if (lastRow < 2) return result;
   sheet.getRange(2, 1, lastRow - 1, 1).getValues().forEach(function(row) {
+    if (row[0]) result.add(String(row[0]));
+  });
+  return result;
+}
+
+function existingRecordIds_(sheet, idColumn) {
+  var result = new Set();
+  var lastRow = sheet.getLastRow();
+  if (idColumn < 1 || lastRow < 2) return result;
+  sheet.getRange(2, idColumn, lastRow - 1, 1).getValues().forEach(function(row) {
     if (row[0]) result.add(String(row[0]));
   });
   return result;
